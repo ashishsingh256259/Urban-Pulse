@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "../lib/authenticatedFetch";
 import React, { useState, useEffect, useRef } from "react";
 import { Sparkles, Send, Bot, User, RefreshCw} from "lucide-react";
 
@@ -66,7 +67,7 @@ export default function AICopilotChat({ currentUserRole, currentUserName }: AICo
     }
 
     try {
-      const response = await fetch("/api/copilot/chat", {
+      const response = await authenticatedFetch("/api/copilot/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

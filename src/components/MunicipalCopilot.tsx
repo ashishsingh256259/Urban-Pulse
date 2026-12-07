@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "../lib/authenticatedFetch";
 import React, { useState, useEffect, useRef } from "react";
 import { 
   Building2, Sparkles, Send, Bot, User, RefreshCw, ShieldAlert, 
@@ -150,7 +151,7 @@ export default function MunicipalCopilot({
         generatedReply = `### Active Backlog Status\n\nCurrently, **${activeCount} incidents** remain active across the city registry:\n\n* **Critical P1 (Immediate):** ${criticalCount} tickets\n* **High Priority P2:** ${reports.filter(r => r.severity >= 50 && r.severity < 75 && r.status !== "Resolved").length} tickets\n* **Pending Squad Assignment:** ${reports.filter(r => r.status === "Pending").length} tickets\n\n**Next Action:** Open the **Dispatch & Response Board** to batch-assign pending work orders.`;
       } else {
         // General query via server route or fallback
-        const response = await fetch("/api/ai/municipal-chat", {
+        const response = await authenticatedFetch("/api/ai/municipal-chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

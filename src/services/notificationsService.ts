@@ -1,3 +1,4 @@
+import { authenticatedFetch } from "../lib/authenticatedFetch";
 import { handleFirestoreError, OperationType } from "../lib/firestore_errors";
 import { setDoc, collection, query, where, onSnapshot, doc, updateDoc, writeBatch, limit } from "firebase/firestore";
 import { db, stripUndefinedDeep } from "../lib/firebase";
@@ -146,7 +147,7 @@ export function subscribeToNotifications(
     // Resilient Fallback: Fetch notifications from REST API if Firestore quota/network error occurs
     let apiSuccess = false;
     try {
-      const resp = await fetch(`/api/notifications?email=${encodeURIComponent(userEmail)}&role=${encodeURIComponent(userRole)}`);
+      const resp = await authenticatedFetch(`/api/notifications?email=${encodeURIComponent(userEmail)}&role=${encodeURIComponent(userRole)}`);
       if (resp.ok) {
         const data = await resp.json();
         if (Array.isArray(data.notifications)) {
@@ -200,7 +201,7 @@ export async function markAllNotificationsAsRead(notifications: Notification[]):
 
   if (!db) {
     try {
-      await fetch("/api/notifications/read-all", {
+      await authenticatedFetch("/api/notifications/read-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({})
@@ -226,7 +227,7 @@ export async function markAllNotificationsAsRead(notifications: Notification[]):
     
     // Also synchronize backend in-memory cache seamlessly
     try {
-      fetch("/api/notifications/read-all", {
+      authenticatedFetch("/api/notifications/read-all", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({})

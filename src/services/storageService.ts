@@ -1,5 +1,5 @@
 import { ref, uploadBytes, uploadString, getDownloadURL } from "firebase/storage";
-import { storage } from "../lib/firebase";
+import { storage, auth } from "../lib/firebase";
 
 /**
  * Supported MIME types for evidence uploads
@@ -405,9 +405,12 @@ export async function uploadCitizenAvatar(
 
     // 2. Secondary resilient path: Server-side avatar storage
     try {
-      const res = await fetch(`/api/storage/avatar/${cleanUid}`, {
+      const currentUser = auth.currentUser;
+      if (!currentUser || currentUser.uid !== uid) throw new Error("Avatar upload requires the current user.");
+      const token = await currentUser.getIdToken();
+      const res = await fetch(`/api/storage/avatar/${encodeURIComponent(uid)}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ imageData: fallbackDataUrl })
       });
       if (res.ok) {

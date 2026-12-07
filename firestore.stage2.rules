@@ -1,0 +1,41 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signedIn() { return request.auth != null; }
+  function verified() { return signedIn() && request.auth.token.get('email_verified', false) == true; }
+  function role() { return verified() ? request.auth.token.get('role', 'citizen') : 'citizen'; }
+  function admin() { return signedIn() && role() == 'admin'; }
+  function officer() { return signedIn() && role() in ['admin','municipal']; }
+  function self(uid) { return signedIn() && request.auth.uid == uid; }
+  function ownReport(data) { return signedIn() && data.get('userId','') == request.auth.uid; }
+  function ownNotification(data) { return verified() && data.get('recipientEmail','') == request.auth.token.email; }
+  function roleNotification(data) { return verified() && role() in ['admin','municipal','field_team'] && data.get('recipientEmail','') == '' && data.get('recipientRole','') == role(); }
+  match /{document=**} { allow read, write: if false; }
+  match /test/{id} { allow read: if true; }
+  match /users/{uid} {
+   allow get: if self(uid) || admin();
+   allow list: if admin();
+   allow create: if self(uid) && request.resource.data.uid == uid && request.resource.data.role == role() && request.resource.data.email == request.auth.token.get('email','') && request.resource.data.get('points',0) == 0 && !request.resource.data.keys().hasAny(['teamId','teamName','teamLead','department']);
+   allow update: if self(uid) && request.resource.data.uid == uid && request.resource.data.role == role() && request.resource.data.email == request.auth.token.get('email','') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid','id','email','role','name','fullName','displayName','phone','phoneNumber','photoURL','dateOfBirth','gender','address','emergencyContact','notificationPreferences','profileCompleted','updatedAt']);
+   allow delete: if admin();
+  }
+  match /reports/{id} {
+   allow read: if officer() || ownReport(resource.data);
+   allow create: if signedIn() && ownReport(request.resource.data) && request.resource.data.id == id && request.resource.data.status == 'Pending' && request.resource.data.get('reporterEmail','') == request.auth.token.get('email','') && request.resource.data.get('assignedTo',null) == null;
+   allow update: if officer() && request.resource.data.get('userId','') == resource.data.get('userId','') && request.resource.data.get('reporterEmail','') == resource.data.get('reporterEmail','');
+   allow delete: if officer();
+  }
+  match /fieldTeams/{id} { allow read: if officer(); allow write: if officer(); }
+  match /teams/{id} { allow read: if officer(); allow write: if officer(); }
+  match /roadScans/{id} { allow read, write: if officer(); }
+  match /municipalActions/{id} { allow read, create: if officer(); }
+  match /auditLogs/{id} { allow read: if admin(); allow create: if officer(); }
+  match /notifications/{id} {
+   allow read: if ownNotification(resource.data) || roleNotification(resource.data);
+   allow update: if ownNotification(resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) && request.resource.data.read == true;
+   // Only trusted backend using Admin SDK should create notifications.
+  }
+  match /history/{id} { allow read, create: if officer(); }
+  match /rewards/{id} { allow read, write: if false; }
+ }
+}

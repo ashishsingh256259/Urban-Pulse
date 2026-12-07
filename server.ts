@@ -1,4 +1,4 @@
-import { verifyAvatarOwner, decodeAvatar } from "./server-security.mjs";
+import { verifyAvatarOwner, decodeAvatar, verifyIdentity, canManageReports, canReadNotification } from "./server-security.mjs";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import path from "path";
@@ -560,6 +560,9 @@ if (!fs.existsSync(avatarsDir)) {
 app.use("/avatars", express.static(avatarsDir));
 
 // Store Avatar endpoint for resilient cloud/local persistence
+async function requestIdentity(req: Request) {
+  return verifyIdentity({authorization:req.headers.authorization,apiKey:serverApp?.options.apiKey,projectId:serverApp?.options.projectId});
+}
 app.post("/api/storage/avatar/:uid", async (req: Request, res: Response) => {
   try {
     const cleanUid = req.params.uid || "";
@@ -854,10 +857,11 @@ app.post("/api/reports/create-direct", async (req: Request, res: Response) => {
 app.post("/api/reports/update-status", async (req: Request, res: Response) => {
   try {
     const { id, status, assignedTo, comment, officerName, userRole, role } = req.body;
-    const requesterRole = (userRole || role || req.headers["x-user-role"] || "admin").toString().toLowerCase();
+    const identity = await requestIdentity(req);
+    if (identity.status !== 200) return res.status(identity.status).json({error:identity.error});
 
     // Verify role authorization
-    if (requesterRole !== "admin" && requesterRole !== "municipal") {
+    if (!canManageReports(identity)) {
       return res.status(403).json({ error: "Forbidden: Only authenticated Municipal officers can update ticket status." });
     }
 
@@ -938,9 +942,10 @@ app.post("/api/reports/update-status", async (req: Request, res: Response) => {
 app.post("/api/reports/bulk-update-status", async (req: Request, res: Response) => {
   try {
     const { reportIds, status, comment, officerName, userRole, role } = req.body;
-    const requesterRole = (userRole || role || req.headers["x-user-role"] || "admin").toString().toLowerCase();
+    const identity = await requestIdentity(req);
+    if (identity.status !== 200) return res.status(identity.status).json({error:identity.error});
 
-    if (requesterRole !== "admin" && requesterRole !== "municipal") {
+    if (!canManageReports(identity)) {
       return res.status(403).json({ error: "Forbidden: Only authenticated Municipal officers can perform bulk status updates." });
     }
 
@@ -983,9 +988,10 @@ app.post("/api/reports/bulk-update-status", async (req: Request, res: Response) 
 app.post("/api/reports/delete", async (req: Request, res: Response) => {
   try {
     const { id, userRole, role } = req.body;
-    const requesterRole = (userRole || role || req.headers["x-user-role"] || "admin").toString().toLowerCase();
+    const identity = await requestIdentity(req);
+    if (identity.status !== 200) return res.status(identity.status).json({error:identity.error});
 
-    if (requesterRole !== "admin" && requesterRole !== "municipal") {
+    if (!canManageReports(identity)) {
       return res.status(403).json({ error: "Forbidden: Only authenticated Municipal officers can delete reports." });
     }
 
@@ -1013,19 +1019,13 @@ app.post("/api/reports/delete", async (req: Request, res: Response) => {
 // 5B. USER PROFILE ROLE VALIDATION (PREVENT ROLE ESCALATION)
 app.post("/api/users/profile", async (req: Request, res: Response) => {
   try {
-    const { uid, email, name, role, requesterRole } = req.body;
-    if (!uid || !email) {
-      return res.status(400).json({ error: "UID and email are required." });
-    }
-
-    const currentReqRole = (requesterRole || "citizen").toString().toLowerCase();
-    let assignedRole = (role || "citizen").toString().toLowerCase();
-
-    // Prevent unauthorized escalation to privileged roles (admin, municipal, field_team)
-    if ((assignedRole === "admin" || assignedRole === "municipal" || assignedRole === "field_team") && currentReqRole !== "admin") {
-      assignedRole = "citizen";
-    }
-
+    const identity = await requestIdentity(req);
+    if (identity.status !== 200) return res.status(identity.status).json({error:identity.error});
+    if (!identity.email) return res.status(403).json({error:"Verified email required."});
+    const { uid, name } = req.body;
+    if (uid !== identity.uid) return res.status(403).json({error:"Profile ownership required."});
+    const email = identity.email;
+    const assignedRole = identity.role;
     const nowStr = new Date().toISOString();
     const profileDoc = {
       uid,
@@ -1050,8 +1050,8 @@ app.post("/api/users/profile", async (req: Request, res: Response) => {
 // 6. GET NOTIFICATIONS
 app.get("/api/notifications", async (req: Request, res: Response) => {
   try {
-    const email = (req.query.email as string || "").toLowerCase();
-    const role = (req.query.role as string || "all").toLowerCase();
+    const identity = await requestIdentity(req);
+    if (identity.status !== 200) return res.status(identity.status).json({error:identity.error});
 
     let notifList: NotificationItem[] = [];
 
@@ -1088,28 +1088,7 @@ app.get("/api/notifications", async (req: Request, res: Response) => {
     }
 
     // Filter by user email/role
-    notifList = notifList.filter(n => {
-      const notifEmail = (n.recipientEmail || "").trim().toLowerCase();
-
-      if (role === "citizen") {
-        return Boolean(email && notifEmail === email);
-      }
-
-      if (role === "field_team") {
-        if (n.recipientRole === "admin" || n.recipientRole === "municipal") return false;
-        if (n.recipientRole === "field_team") return true;
-        if (notifEmail && email && notifEmail === email) return true;
-        return false;
-      }
-
-      if (role === "admin" || role === "municipal") {
-        if (n.recipientRole === "admin" || n.recipientRole === "municipal" || n.recipientRole === "all") return true;
-        if (notifEmail && email && notifEmail === email) return true;
-        return false;
-      }
-
-      return false;
-    });
+    notifList = notifList.filter(n => canReadNotification(identity,n));
 
     notifList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
@@ -1123,13 +1102,11 @@ app.get("/api/notifications", async (req: Request, res: Response) => {
 // 7. MARK NOTIFICATIONS READ
 app.post("/api/notifications/read-all", async (req: Request, res: Response) => {
   try {
-    const { email } = req.body;
-    const targetEmail = (email || "").toLowerCase();
-
+    const identity = await requestIdentity(req);
+    if (identity.status !== 200) return res.status(identity.status).json({error:identity.error});
     inMemoryStore.notifications.forEach(n => {
-      if (!targetEmail || n.recipientEmail.toLowerCase() === targetEmail) {
-        n.read = true;
-      }
+      // Shared role alerts are not marked read for all officers by one user.
+      if (identity.email && n.recipientEmail?.toLowerCase() === identity.email) n.read = true;
     });
 
     res.json({ status: "success" });
@@ -1834,7 +1811,9 @@ async function handleMunicipalChat(req: Request, res: Response) {
   try {
     const { message, history, role, userName, reports: clientReports } = req.body;
 
-    if (role && role !== "admin" && role !== "municipal") {
+    const identity = await requestIdentity(req);
+    if (identity.status !== 200) return res.status(identity.status).json({error:identity.error});
+    if (!canManageReports(identity)) {
       return res.status(403).json({ error: "Access denied. Municipal Copilot is restricted to authorized municipal officers." });
     }
 

@@ -1,0 +1,17 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {verifyAvatarOwner,decodeAvatar} from '../server-security.mjs';
+const projectId='test-project';
+const token=(overrides={})=>'header.'+Buffer.from(JSON.stringify({aud:projectId,iss:'https://securetoken.google.com/'+projectId,sub:'owner',exp:Math.floor(Date.now()/1000)+600,...overrides})).toString('base64url')+'.signature';
+const lookup=async()=>({ok:true,json:async()=>({users:[{localId:'owner'}]})});
+const check=(options={})=>verifyAvatarOwner({authorization:'Bearer '+token(),uid:'owner',apiKey:'test-key',projectId,fetchImpl:lookup,...options});
+test('missing bearer denied',async()=>assert.equal((await check({authorization:undefined})).status,401));
+test('verified owner allowed',async()=>assert.equal((await check()).status,200));
+test('cross-user avatar denied',async()=>assert.equal((await check({uid:'other'})).status,403));
+test('unsafe UID denied before lookup',async()=>assert.equal((await check({uid:'../owner'})).status,400));
+test('invalid token rejected by provider',async()=>assert.equal((await check({fetchImpl:async()=>({ok:false,status:400})})).status,401));
+test('wrong project denied',async()=>assert.equal((await check({authorization:'Bearer '+token({aud:'other'})})).status,401));
+test('expired token denied',async()=>assert.equal((await check({authorization:'Bearer '+token({exp:1})})).status,401));
+test('unavailable auth fails closed',async()=>{assert.equal((await check({apiKey:undefined})).status,503);assert.equal((await check({fetchImpl:async()=>{throw Error('offline')}})).status,503);});
+test('invalid MIME, malformed base64 and spoofed bytes denied',()=>{for(const value of ['data:image/svg+xml;base64,PHN2Zz4=','data:image/png;base64,YWJjZA==','data:image/jpeg;base64,%%%%',''])assert.equal(decodeAvatar(value),null);});
+test('JPEG signature accepted',()=>{const sample=Buffer.from([255,216,255,224,0,255,217]);assert.equal(decodeAvatar('data:image/jpeg;base64,'+sample.toString('base64')).ext,'jpg');});

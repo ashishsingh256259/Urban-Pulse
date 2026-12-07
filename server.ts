@@ -1,3 +1,4 @@
+import { verifyAvatarOwner, decodeAvatar } from "./server-security.mjs";
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import path from "path";
@@ -286,7 +287,10 @@ async function bootstrapFirestoreSeeds() {
   try {
     const auth = getAuth(serverApp);
     try {
-      await signInWithEmailAndPassword(auth, "admin@urbanpulse.gov", "Admin@123456");
+      const email = process.env.DEV_SEED_EMAIL;
+      const password = process.env.DEV_SEED_PASSWORD;
+      if (!email || !password) return;
+      await signInWithEmailAndPassword(auth, email, password);
       console.log("[Firebase] Server successfully authenticated as Admin.");
     } catch (authErr) {
       console.warn("[Firebase] Server authentication failed:", authErr);
@@ -556,35 +560,21 @@ if (!fs.existsSync(avatarsDir)) {
 app.use("/avatars", express.static(avatarsDir));
 
 // Store Avatar endpoint for resilient cloud/local persistence
-app.post("/api/storage/avatar/:uid", (req: Request, res: Response) => {
+app.post("/api/storage/avatar/:uid", async (req: Request, res: Response) => {
   try {
-    const rawUid = req.params.uid || "";
-    const cleanUid = rawUid.replace(/[^a-zA-Z0-9_-]/g, "_");
-    if (!cleanUid) {
-      return res.status(400).json({ success: false, error: "Missing user identifier." });
+    const cleanUid = req.params.uid || "";
+    const verified = await verifyAvatarOwner({
+      authorization: req.headers.authorization,
+      uid: cleanUid,
+      apiKey: serverApp?.options.apiKey,
+      projectId: serverApp?.options.projectId
+    });
+    if (verified.status !== 200) {
+      return res.status(verified.status).json({ success: false, error: verified.error });
     }
-
-    const { imageData } = req.body;
-    if (!imageData || typeof imageData !== "string") {
-      return res.status(400).json({ success: false, error: "No image payload provided." });
-    }
-
-    let buffer: Buffer;
-    let ext = "jpg";
-    const matches = imageData.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-    if (matches && matches.length === 3) {
-      const mime = matches[1];
-      if (mime.includes("png")) ext = "png";
-      else if (mime.includes("webp")) ext = "webp";
-      buffer = Buffer.from(matches[2], "base64");
-    } else {
-      buffer = Buffer.from(imageData, "base64");
-    }
-
-    if (buffer.length > 5 * 1024 * 1024) {
-      return res.status(400).json({ success: false, error: "Profile photo exceeds 5MB limit." });
-    }
-
+    const image = decodeAvatar(req.body?.imageData);
+    if (!image) return res.status(400).json({ success: false, error: "Invalid image or image exceeds 5MB." });
+    const { buffer, ext } = image;
     const filename = `avatar_${cleanUid}.${ext}`;
     const filePath = path.join(avatarsDir, filename);
     fs.writeFileSync(filePath, buffer);

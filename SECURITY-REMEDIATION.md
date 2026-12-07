@@ -14,3 +14,11 @@ This branch removes embedded development seed credentials from both server entry
 - Do not represent emergency workflows as live emergency dispatch until verified.
 
 Run node --test tests/avatar-security.test.mjs, npm run lint, npm run build. Unit tests mock the Firebase provider; real account integration remains unverified.
+
+
+## Stage 2 — staged authorization migration (NOT deployed)
+The server now verifies a Firebase token and account before accepting municipal status/delete actions, profile writes, municipal AI access, or notification requests. Privilege comes from the verified role custom claim, never an email substring, request body or local cache. The UI removes fake login/signup/session fallback and reads claims from real Firebase sessions. Existing privileged accounts must have their verified email and custom claims provisioned by an authorized operator; a user cannot self-assign roles.
+
+`firestore.stage2.rules` is a **candidate** ruleset, deliberately not the active `firestore.rules`. It restricts profile writes, reports, teams and notifications; unknown collections default to deny. Do NOT deploy it unchanged before migration: existing all-reports and all-notifications subscriptions need scoped queries, field-team assignments need explicit ownership mapping, and client-generated notifications/rewards need trusted backend functions. Public report REST endpoints and other data paths still need authorization/privacy review. Shared notifications need per-user read receipts. Server Firestore uses a client SDK; migrate server data access to trusted Admin SDK/service identity before claiming consistency. Run Firebase Emulator rule tests and real sign-in/role acceptance tests before production release. No production accounts or custom claims were modified.
+
+Use Firebase custom claims documentation: https://firebase.google.com/docs/auth/admin/custom-claims. CI tests use mocked Identity Toolkit responses; they are not live provider or rules-emulator tests.

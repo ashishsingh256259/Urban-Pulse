@@ -1,0 +1,15 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {verifyIdentity,canManageReports,canReadNotification} from '../server-security.mjs';
+const projectId='test-project';
+const token=(extra={})=>'header.'+Buffer.from(JSON.stringify({aud:projectId,iss:'https://securetoken.google.com/'+projectId,sub:'user',exp:Math.floor(Date.now()/1000)+600,auth_time:100,...extra})).toString('base64url')+'.signature';
+const lookup=(account={})=>async()=>({ok:true,json:async()=>({users:[{localId:'user',email:'person@example.test',emailVerified:true,...account}]})});
+const identity=(extra={},account={})=>verifyIdentity({authorization:'Bearer '+token(extra),apiKey:'test-key',projectId,fetchImpl:lookup(account)});
+test('email pattern does not confer administrative role',async()=>{const x=await identity({}, {email:'admin@example.test'});assert.equal(x.role,'citizen');assert.equal(canManageReports(x),false);});
+test('verified municipal claim grants report privilege',async()=>{assert.equal(canManageReports(await identity({role:'municipal'})),true);});
+test('unverified account cannot hold operational privileges',async()=>{assert.equal(canManageReports(await identity({role:'admin'},{emailVerified:false})),false);});
+test('revoked session rejected',async()=>{assert.equal((await identity({role:'admin'},{validSince:'101'})).status,401);});
+test('recipient-specific notification remains private even from other staff',async()=>{const x=await identity({role:'admin'});assert.equal(canReadNotification(x,{recipientEmail:'other@example.test',recipientRole:'admin'}),false);assert.equal(canReadNotification(x,{recipientEmail:'person@example.test',recipientRole:'citizen'}),true);assert.equal(canReadNotification(x,{recipientEmail:'',recipientRole:'admin'}),true);});
+test('anonymous and unrelated role cannot view notifications',async()=>{const x=await identity();assert.equal(canReadNotification(x,{recipientEmail:'',recipientRole:'municipal'}),false);assert.equal(canReadNotification({status:401},{recipientEmail:'person@example.test'}),false);});
+test('candidate rules remove permissive grants and email-pattern privilege',()=>{const s=readFileSync(new URL('../firestore.stage2.rules',import.meta.url),'utf8');assert.doesNotMatch(s,/\|\|\s*true|allow\s+[^;]*write[^;]*if true|\.matches\(/);assert.match(s,/request\.auth\.token\.get\('role'/);});
